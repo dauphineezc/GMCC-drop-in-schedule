@@ -67,9 +67,10 @@
     .seg button{ padding:.375rem .875rem; border-radius:9999px; font-weight:600; color:#374151; }
     .seg button[aria-pressed="true"]{ background:#111827; color:#fff; }
 
-    .popup-backdrop{ position:fixed; inset:0; background:transparent; z-index:9998; }
     .popup{
-      position:absolute; z-index:9999; min-width:240px; max-width:320px;
+      /* Above the activities, below the sticky day header (z-20). */
+      position:fixed; z-index:15; width:max-content; min-width:240px; max-width:320px;
+      overflow-y:auto; overscroll-behavior:contain; overflow-wrap:anywhere;
       background:#fff; border:1px solid #e5e7eb; border-radius:0.75rem;
       box-shadow:0 10px 30px rgba(0,0,0,.15); padding:.75rem .9rem;
     }
@@ -238,12 +239,17 @@
   let dayOverlays=[];
 
   /* ===== popup ===== */
-  let openpopupNodes = [];
-  function closepopup(){ openpopupNodes.forEach(n => n.remove()); openpopupNodes = []; window.removeEventListener('keydown', escListener); }
+  let activePopup = null;
+  function closepopup(){
+    activePopup?.remove();
+    activePopup = null;
+    document.removeEventListener('click', closepopup);
+    window.removeEventListener('keydown', escListener);
+    els.scroller.removeEventListener('scroll', closepopup);
+  }
   function escListener(e){ if (e.key === 'Escape') closepopup(); }
-  function openpopup(eventObj, cardEl){
+  function openpopup(eventObj, cardEl, clickY){
     closepopup();
-    const backdrop = document.createElement('div'); backdrop.className = 'popup-backdrop'; backdrop.addEventListener('click', closepopup);
     const pop = document.createElement('div'); pop.className = 'popup';
     const minutes = Math.round((eventObj.end - eventObj.start) * 60);
     const hours = minutes / 60;
@@ -266,16 +272,28 @@
         <span>= ${eventObj.intensity} intensity</span>
       </div>` : ''}
       <div class="mt-2 text-xs text-gray-400">Click outside to close</div>`;
-    const gridRect = els.gridBody.getBoundingClientRect();
+    // Use viewport coordinates and exclude both the sticky header and scrollbars.
+    const scrollerRect = els.scroller.getBoundingClientRect();
+    const edge = 8, gap = 12;
+    const left = scrollerRect.left + edge;
+    const right = scrollerRect.left + els.scroller.clientWidth - edge;
+    const top = Math.max(0, els.gridHeader.getBoundingClientRect().bottom) + edge;
+    const bottom = Math.min(window.innerHeight, scrollerRect.top + els.scroller.clientHeight) - edge;
+    if (bottom <= top) return;
+
+    pop.style.maxHeight = `${bottom - top}px`;
+    document.body.appendChild(pop);
+    const {width, height} = pop.getBoundingClientRect();
     const cardRect = cardEl.getBoundingClientRect();
-    const POP_W = 300, GAP = 12;
-    const showRight = cardRect.right + GAP + POP_W < window.innerWidth;
-    let left = showRight ? (cardRect.right - gridRect.left + GAP) : (cardRect.left  - gridRect.left - GAP - POP_W);
-    left = Math.max(8, Math.min(left, gridRect.width - POP_W - 8));
-    let top = Math.max(8, Math.min(cardRect.top - gridRect.top, gridRect.height - 16));
-    pop.style.left = `${left}px`; pop.style.top  = `${top}px`;
-    document.body.appendChild(backdrop); els.gridBody.appendChild(pop);
-    openpopupNodes = [backdrop, pop]; window.addEventListener('keydown', escListener);
+    const x = cardRect.right + gap + width <= right ? cardRect.right + gap : cardRect.left - gap - width;
+    pop.style.left = `${Math.max(left, Math.min(x, right - width))}px`;
+    pop.style.top = `${Math.max(top, Math.min(clickY - height / 2, bottom - height))}px`;
+
+    activePopup = pop;
+    pop.addEventListener('click', ev => ev.stopPropagation());
+    document.addEventListener('click', closepopup);
+    window.addEventListener('keydown', escListener);
+    els.scroller.addEventListener('scroll', closepopup);
   }
 
   /* =================== Controls & render =================== */
@@ -460,7 +478,7 @@
           <p class="event-line event-tight title">${e.name}</p>
           <p class="event-line event-tight subtext">${formatTime(e.start)} – ${formatTime(e.end)}</p>
           ${e.location ? `<p class="event-line event-tight location">${e.location}</p>` : ''}`;
-        card.addEventListener('click', (ev) => { ev.stopPropagation(); openpopup(e, card); });
+        card.addEventListener('click', (ev) => { ev.stopPropagation(); openpopup(e, card, ev.clientY); });
         const ov=dayOverlays[dayIndex]; if (ov) ov.appendChild(card);
       });
     });
